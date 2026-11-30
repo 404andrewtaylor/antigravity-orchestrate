@@ -48,8 +48,8 @@ flowchart LR
     G -- "any fail" --> E
 ```
 
-1. **Route.** A question or review gets an answer and nothing else. A small follow-up that's already settled (rerun a command, apply an agreed fix) gets a one- or two-sentence plan and goes straight to execution. New or unsettled work gets the full loop. The agent only stops to show you the plan if you asked to approve it first.
-2. **Plan.** The orchestrator explores the code without changing it and writes `.orchestrate/plan.md` for "a competent but less capable engineer who can't ask questions": the decisions already made, ordered steps with the exact files, symbols, and changes, pitfalls it noticed, **acceptance commands with the output they must show**, and a task-specific `Re-plan if:` list.
+1. **Route.** A question or review gets an answer and nothing else. A small follow-up that's already settled (rerun a command, apply an agreed fix) gets a one- or two-sentence plan and goes straight to execution. New or unsettled work gets the full loop. Anything that edits files or acts outside the workspace (posting a comment, sending a message, pushing) always goes through the executor, however small. The agent only stops to show you the plan if you asked to approve it first. It then sets `Status: awaiting_approval` and waits.
+2. **Plan.** The orchestrator explores the code without changing it. The only files it writes are `.orchestrate/plan.md` and `.orchestrate/progress.md`. The plan is written for "a competent but less capable engineer who can't ask questions": the decisions already made, ordered steps with the exact files, symbols, and changes, pitfalls it noticed, **acceptance commands with the output they must show** (each must exit non-zero if that output isn't there), and a task-specific `Re-plan if:` list.
 3. **Execute.** The executor implements and tests, following the plan.
 4. **Verify.** The agent runs every acceptance command and checks the output against the plan.
 5. **Review.** Control goes back to the orchestrator when a check fails twice, a `Re-plan if:` condition comes true, something behaves differently than planned, a design question comes up, the agent repeats itself, you send a new message mid-task, a long run reaches a milestone, or the executor thinks it's finished. The orchestrator reviews and does not edit. It either hands back the remaining steps, corrects the plan and hands it back, or confirms the task is complete and verified.
@@ -61,13 +61,13 @@ See [examples/plan.md](examples/plan.md) and [examples/progress.md](examples/pro
 
 `scripts/orchestrate-stop-gate.sh` runs when the agent tries to stop. If there's no `.orchestrate/` folder, it does nothing. Otherwise it:
 
-- reads the commands under `Acceptance commands` in `.orchestrate/progress.md` (or `## Acceptance commands` in `plan.md`) and **runs them itself**, rather than trusting the agent's say-so
+- reads the commands under `Acceptance commands` in `.orchestrate/progress.md` (or `## Acceptance commands` in `plan.md`) and **runs them itself**, rather than trusting the agent's say-so. It only checks exit codes, not the `expect:` text, so each command must exit non-zero when its expectation isn't met (test assertions, `grep -q`, `test`, `diff`)
 - keeps the agent working if any command fails, if the commands pass but `Status` isn't `done`, or if `Status` is `done` while a `Steps` item is still `pending`, `in_progress`, or `failed`
-- rejects checks that can't fail, like `true`, `echo ok`, or `npm test || true`
-- lets the agent stop with `Status: not_done` or `blocked` if `Open items` and `Next command` have real content (empty fields and placeholders like `<...>` or `none` don't count), so a limit becomes a resume point instead of a fake finish
+- rejects checks that can't fail, like `true`, `echo ok`, or `npm test || true` (piped or chained commands such as `echo '{}' | ./validate` are allowed)
+- lets the agent stop with `Status: not_done` or `blocked` if `Open items` and `Next command` have real content (empty fields and placeholders like `<...>` or `none` don't count), so a limit becomes a resume point instead of a fake finish. `Status: awaiting_approval` can also stop once `plan.md` exists, for when you asked to approve the plan first
 - gives each command 10 minutes (`ORCHESTRATE_CMD_TIMEOUT`, needs `timeout`, which macOS doesn't ship by default)
-- **won't loop forever:** after 8 blocks in a row for the same reason (`ORCHESTRATE_MAX_BLOCKS`), it lets the agent stop, sets `Status: blocked`, and writes a note with the last failure into `progress.md` for you to look at
-- skips re-running once it has verified a `done` state, until `plan.md` or `progress.md` changes
+- **won't loop forever:** after 8 blocks in a row for the same reason (`ORCHESTRATE_MAX_BLOCKS`), it lets the agent stop, sets `Status: blocked`, fills in `Open items` and `Next command` if they're empty (so the next turn isn't blocked again), and writes a note with the last failure into `progress.md` for you to look at
+- skips re-running once it has verified a `done` state, until `plan.md` or `progress.md` changes. The tradeoff: if an agent makes later edits without touching either file, the gate lets it stop without re-checking. The instructions tell agents to update `progress.md` whenever they start new work, and you can delete `.orchestrate/.stop-gate-passed` to force a re-run
 
 It needs only `sh`, `awk`, and standard Unix tools. No Python. Set `ORCHESTRATE_GATE=off` to turn it off.
 
@@ -80,10 +80,10 @@ The workflow follows [Antigravity's Orchestrator mode](https://antigravity.googl
 | Models | The harness pairs two models automatically. You don't name them per prompt, and there's no third verifier model | You name the orchestrator and executor (and optionally a verifier) in the prompt, because Codex, Cursor, and Claude Code don't pair models on their own |
 | Turns | Each phase is a separate turn in the same conversation. Planning ends when the planner hands off with its plan; the executor sees the conversation plus the plan | One chat. The agent switches roles, or uses subagents if the tool has them |
 | Read-only planning | Enforced by the harness, which refuses edit tools in plan mode | An instruction only |
-| Where the plan lives | In harness state, passed along at hand-off | `.orchestrate/plan.md`, since Codex and Cursor have no plan mode |
+| Where the plan lives | In harness state, passed along at hand-off | `.orchestrate/plan.md`. Cursor and Claude Code have plan modes, but none of these tools hand a plan from one model to another automatically, so the file carries it |
 | Progress | A UI checklist (`pending` / `in_progress` / `done` / `skipped` / `failed`) and a status line | `.orchestrate/progress.md`, with an optional `Steps` checklist in the same states |
 | Back to the planner | On every user message, when the executor needs a decision, and on scheduled reviews. How often reviews fire is *inferred / unknown* | The same triggers written as rules, plus two failed checks and repetition. "About every 5 steps" for milestone reviews is this pack's guess |
-| Checking "done" | Plan review and prompt rules. Whether there's a mechanical stop check is *unknown* | Prompt rules plus the stop hook, which re-runs the acceptance commands itself |
+| Checking "done" | Plan review and prompt rules. For browser tasks, it says the host injects a `BROWSER_HOST_FACTS` message listing the origins and screenshots it actually verified, so browser checks can't be made up. Whether there's a mechanical stop check for code/CLI tasks is *unknown* | Prompt rules plus the stop hook, which re-runs the acceptance commands itself and checks their exit codes. There's no equivalent for browser checks |
 
 ## Setup by tool
 

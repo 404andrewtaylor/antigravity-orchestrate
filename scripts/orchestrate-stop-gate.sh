@@ -6,7 +6,8 @@
 #   2. Reads the acceptance commands listed in .orchestrate/progress.md
 #      (falls back to .orchestrate/plan.md) and RUNS them itself.
 #   3. Lets the agent stop only if every command exits 0 and Status is done,
-#      or Status is not_done/blocked with Open items and a Next command.
+#      or Status is not_done/blocked with Open items and a Next command,
+#      or Status is awaiting_approval and a plan exists for the user to read.
 #   Otherwise it tells the host to keep the agent working, with the reason.
 #
 # Usage (wired up by the hook config files):
@@ -132,6 +133,18 @@ block() {
   exit 0
 }
 
+# replace_field NAME VALUE: drop any "- NAME:" line (and its indented items)
+# from progress.md and append "- NAME: VALUE".
+replace_field() {
+  tmp="$PROGRESS.tmp.$$"
+  awk -v f="- $1:" '
+    skip && /^[ \t]/ { next }
+    { skip = 0 }
+    index($0, f) == 1 { skip = 1; next }
+    { print }' "$PROGRESS" > "$tmp" && mv "$tmp" "$PROGRESS"
+  printf -- '- %s: %s\n' "$1" "$2" >> "$PROGRESS"
+}
+
 mark_blocked() {
   now=$(date '+%Y-%m-%d %H:%M %Z' 2>/dev/null || echo unknown)
   if [ -f "$PROGRESS" ]; then
@@ -140,6 +153,14 @@ mark_blocked() {
     grep -q '^- Status:' "$PROGRESS" || printf -- '- Status: blocked\n' >> "$PROGRESS"
   else
     printf '# Orchestrate progress\n\n- Status: blocked\n' > "$PROGRESS"
+  fi
+  # Fill in Open items / Next command (replacing empty or placeholder ones) so
+  # the next turn is not blocked again for missing resume info.
+  if ! field_has_value "Open items"; then
+    replace_field "Open items" "a person needs to review why the stop gate blocked $MAX_BLOCKS times in a row ($1); see the stop gate note below"
+  fi
+  if ! field_has_value "Next command"; then
+    replace_field "Next command" "read the stop gate note at the end of $PROGRESS and fix the failing check"
   fi
   printf '\n- Stop gate note (%s): the gate blocked %s times in a row for the same reason (%s) and then let the agent stop. Status was set to blocked. The task is not done. A person should look at the last failure below.\n' \
     "$now" "$MAX_BLOCKS" "$1" >> "$PROGRESS"
@@ -155,12 +176,15 @@ mark_blocked() {
 extract_cmds() {
   awk '
     function is_header(s) { return s ~ /^#+[ \t]/ }
+    function is_field(s)  { return s ~ /^[-*][ \t]+[A-Za-z][A-Za-z0-9 _\/()-]*:/ }
     {
-      if ($0 ~ /^(#+[ \t]+|- +)[Aa]cceptance/) { insec = 1; next }
+      if ($0 ~ /^(#+[ \t]+|[-*] +)[Aa]cceptance/) { insec = 1; found = 0; next }
       if (insec) {
-        if (is_header($0)) { insec = 0; next }
-        # Any other unindented line (next field, "Re-plan if:", prose) ends it.
-        if ($0 ~ /^[^ \t]/ && $0 !~ /^[-*][ \t]+`/) { insec = 0; next }
+        # The section ends at a heading, at the next "- Field:" bullet, or at
+        # an unindented "Re-plan if" line. A prose line such as
+        # "Run from the repo root:" before or between commands does not end it.
+        if (is_header($0) || is_field($0)) { insec = 0; next }
+        if ($0 ~ /^[Rr]e-?plan/) { insec = 0; next }
         if (match($0, /^[ \t]*[-*][ \t]+`[^`]+`/)) {
           s = substr($0, RSTART, RLENGTH)
           sub(/^[ \t]*[-*][ \t]+`/, "", s)
@@ -176,8 +200,15 @@ is_trivial() {
   c=$(printf '%s' "$1" | sed 's/^[[:space:]]*//; s/[[:space:];]*$//')
   case "$c" in
     ""|true|:|false|"exit"|"exit 0"|"exact command"|"<"*">"|"..."|TODO*|todo*) return 0 ;;
-    "echo"|"echo "*|"printf"|"printf "*|"sleep"|"sleep "*|"true "*|": "*|"exit "*) return 0 ;;
     *"|| true"|*"||true"|*"|| :"|*"||:"|*"|| exit 0"|*"; true"|*";true"|*"; exit 0"|*"; :") return 0 ;;
+  esac
+  # A pipe ("echo x | ./validate") or a chain ("echo start && npm test")
+  # hands off to another command that can fail, so it is not trivial.
+  case "$(printf '%s' "$c" | sed 's/||//g')" in
+    *"|"*|*"&&"*|*";"*) return 1 ;;
+  esac
+  case "$c" in
+    "echo"|"echo "*|"printf"|"printf "*|"sleep"|"sleep "*|"true "*|": "*|"exit "*) return 0 ;;
   esac
   return 1
 }
@@ -229,6 +260,14 @@ fi
 status=$(grep -E '^- Status:' "$PROGRESS" | tail -n 1 | sed -E 's/^- Status:[[:space:]]*//; s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]' | awk '{print $1}')
 
 case "$status" in
+  awaiting_approval)
+    # The user asked to approve the plan first. Stopping is the point.
+    if [ -f "$PLAN" ]; then
+      rm -f "$STATE"
+      allow
+    fi
+    block no_plan_to_approve "Status is awaiting_approval, but there is no $PLAN for the user to approve. Write the plan to $PLAN, present it, and then stop."
+    ;;
   not_done|blocked)
     if field_has_value "Open items" && field_has_value "Next command"; then
       rm -f "$STATE"

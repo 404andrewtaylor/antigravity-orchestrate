@@ -95,6 +95,20 @@ check "gate: done with an unfinished step -> blocks" contains "$OUT" 'Wire up --
 new_project; steps_file '  - [done] Add toJSON\n  - [skipped] Docs (not needed)\n'; gate
 check "gate: done with all steps done/skipped -> allows" [ -z "$OUT" ]
 
+new_project; progress awaiting_approval 'test -f missing.txt'; echo '# Plan' > "$P/.orchestrate/plan.md"; gate
+check "gate: awaiting_approval with a plan -> allows (commands not run)" [ -z "$OUT" ]
+new_project; progress awaiting_approval 'test -f missing.txt'; gate
+check "gate: awaiting_approval without a plan -> blocks" contains "$OUT" 'no .orchestrate/plan.md'
+
+new_project; progress done "echo '{\"a\":1}' | grep -q '\"a\"'"; gate
+check "gate: piped echo is a real check -> allows" [ -z "$OUT" ]
+new_project; progress done "printf 'ok' | grep -q nope"; gate
+check "gate: piped printf that fails -> blocks as failing" contains "$OUT" 'acceptance command failed'
+new_project; progress done 'echo start && test -d scripts'; gate
+check "gate: echo chained with && is a real check -> allows" [ -z "$OUT" ]
+new_project; progress done 'echo a || echo b'; gate
+check "gate: '||' alone does not count as a pipe" contains "$OUT" 'cannot fail'
+
 new_project; progress done 'true'; gate
 check "gate: trivial 'true' -> blocks" contains "$OUT" 'cannot fail'
 
@@ -114,6 +128,12 @@ check "gate: falls back to plan.md '## Acceptance commands'" [ -z "$OUT" ]
 new_project; progress done ''
 printf '# Plan\n\n## Acceptance commands\n\n- `test -d scripts` — expect: exit 0\n\nRe-plan if:\n- `false` starts returning 0\n' > "$P/.orchestrate/plan.md"; gate
 check "gate: plain 'Re-plan if:' line ends the acceptance section" [ -z "$OUT" ]
+new_project; progress done ''
+printf '# Plan\n\n## Acceptance commands\n\nRun these from the repo root:\n\n- `test -d scripts` — expect: exit 0\nThen check the build:\n- `test -d .orchestrate`\n\n## Pitfalls\n\n- `false` is not a command to run\n' > "$P/.orchestrate/plan.md"; gate
+check "gate: prose lines inside the acceptance section do not end it" [ -z "$OUT" ]
+new_project; progress done ''
+printf '# Plan\n\n## Acceptance commands\n\n- `test -d scripts`\n- Note: run from the root\n- `false`\n' > "$P/.orchestrate/plan.md"; gate
+check "gate: a new '- Field:' bullet ends the acceptance section" [ -z "$OUT" ]
 
 new_project; progress done "sh -c 'echo run >> runs.txt'"; gate; gate
 runs=$(wc -l < "$P/runs.txt" | tr -d ' ')
@@ -133,6 +153,12 @@ check "gate: gives up after N identical blocks" contains "$OUT" 'systemMessage'
 check "gate: give-up output is valid JSON" is_json "$OUT"
 check "gate: give-up marks Status: blocked" grep -q '^- Status: blocked' "$P/.orchestrate/progress.md"
 check "gate: give-up writes a note" grep -q 'Stop gate note' "$P/.orchestrate/progress.md"
+new_project; printf -- '- Status: executing\n- Acceptance commands:\n  - `test -f missing.txt`\n- Open items:\n- Next command: <exact command>\n' > "$P/.orchestrate/progress.md"
+for _ in 1 2 3; do OUT=$(cd "$WORK" && ORCHESTRATE_MAX_BLOCKS=3 sh "$P/scripts/orchestrate-stop-gate.sh" </dev/null); done
+check "gate: give-up fills in Open items" grep -q '^- Open items: a person needs to review' "$P/.orchestrate/progress.md"
+check "gate: give-up replaces a placeholder Next command" sh -c "grep -q '^- Next command: read the stop gate note' '$P/.orchestrate/progress.md' && ! grep -q '<exact command>' '$P/.orchestrate/progress.md'"
+OUT=$(cd "$WORK" && ORCHESTRATE_MAX_BLOCKS=3 sh "$P/scripts/orchestrate-stop-gate.sh" </dev/null)
+check "gate: after giving up, the next turn can stop (no re-block)" [ -z "$OUT" ]
 
 new_project; progress done 'test -f missing.txt'; gate cursor
 check "gate: cursor format -> followup_message" contains "$OUT" '"followup_message"'

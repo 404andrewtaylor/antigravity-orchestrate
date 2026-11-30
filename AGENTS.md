@@ -23,20 +23,21 @@ Task: <the task>
 
 Classify every user message before doing anything:
 
-- **Question, review, or explanation (nothing to change):** answer it. No plan, no edits.
-- **Small, already-settled follow-up** (apply a change already agreed on, rerun a command, fix a typo): skip the investigation. Write a 1–2 sentence plan with its acceptance command to `.orchestrate/plan.md`, update `.orchestrate/progress.md`, and execute right away.
+- **Question, review, or explanation (nothing to change and no outside actions):** answer it. No plan, no edits.
+- **Small, already-settled follow-up** (apply a change already agreed on, rerun a command, fix a typo, post the comment you already drafted): skip the investigation. Write a 1–2 sentence plan with its acceptance command to `.orchestrate/plan.md`, update `.orchestrate/progress.md`, and execute right away.
 - **New or unsettled work:** run the full loop below.
-- **Approval gate:** only if the user asked to see or approve the plan first, present the plan and stop. Otherwise go straight from plan to execution without asking.
+- **Side effects always go through execution.** Anything that edits files, or acts outside the workspace (posting a comment, sending a message, pushing, opening a PR, mailing a change), is executor work, however small. The planner never does it.
+- **Approval gate:** only if the user asked to see or approve the plan first: write `.orchestrate/plan.md`, set `Status: awaiting_approval` in `.orchestrate/progress.md`, present the plan, and stop. When the user approves, set `Status: executing` and continue. Otherwise go straight from plan to execution without asking.
 
 ## Loop
 
-1. **Plan (orchestrator, strictly read-only).** Read files, search, and run only observational commands (tests, builds, queries). Do not edit project files while planning. The only file the planner writes is `.orchestrate/plan.md`. Starting a new task? Overwrite any old `.orchestrate/plan.md` and `.orchestrate/progress.md`.
+1. **Plan (orchestrator, strictly read-only).** Read files, search, and run only observational commands (tests, builds, queries). Do not edit project files or take outside actions while planning. The only files the planner writes are `.orchestrate/plan.md` and `.orchestrate/progress.md`. Starting a new task? Overwrite any old `.orchestrate/plan.md` and `.orchestrate/progress.md`.
 
    Write the plan for a competent but less capable engineer who cannot ask you questions. Anything you know that is not in the plan or the conversation is lost. Include:
    - **Decisions:** every interpretation, design, and API choice, already made
    - **Steps:** in order, each naming the exact files and symbols it touches and the exact change
    - **Pitfalls:** traps and constraints you noticed while investigating
-   - **`## Acceptance commands`:** exact commands, one per line as `` - `command` — expect: <what the output must show> ``. If the user gave acceptance criteria, use them and never weaken them. A command that cannot fail (`true`, `echo ...`, anything ending in `|| true`) is not a check. Prefer the narrowest check that proves the change, but never skip a meaningful one.
+   - **`## Acceptance commands`:** exact commands, one per line as `` - `command` — expect: <what the output must show> ``. The stop hook only checks exit codes, so each command must exit non-zero when its `expect:` is not met (use test assertions, `grep -q`, `test`, `diff`, and so on). If the user gave acceptance criteria, use them and never weaken them. A command that cannot fail (`true`, `echo ...`, anything ending in `|| true`) is not a check. Prefer the narrowest check that proves the change, but never skip a meaningful one.
    - **`Re-plan if:`** concrete, task-specific signs that the plan is wrong and the executor should hand back instead of improvising
 
    Example: https://github.com/404andrewtaylor/antigravity-orchestrate/blob/main/examples/plan.md
@@ -80,7 +81,7 @@ Keep `.orchestrate/progress.md` current, in this shape. `Steps` is optional: a s
 ```markdown
 # Orchestrate progress
 
-- Status: planning | executing | verifying | reviewing | blocked | done | not_done
+- Status: planning | awaiting_approval | executing | verifying | reviewing | blocked | done | not_done
 - Orchestrator: <exactly as named>
 - Executor: <exactly as named>
 - Verifier: <if named>
@@ -100,5 +101,5 @@ Keep `.orchestrate/progress.md` current, in this shape. `Steps` is optional: a s
 - Next command:
 ```
 
-Set `Status: done` only after the acceptance commands ran and passed and no step is `pending`, `in_progress`, or `failed`. If a stop hook is installed (`scripts/orchestrate-stop-gate.sh`), it re-runs the acceptance commands itself when you try to stop and keeps you working if any fail, the status is not `done`, or steps are unfinished. `not_done` or `blocked` with real `Open items` and a `Next command` is allowed to stop, so the user can resume.
+Set `Status: done` only after the acceptance commands ran and passed and no step is `pending`, `in_progress`, or `failed`. If a stop hook is installed (`scripts/orchestrate-stop-gate.sh`), it re-runs the acceptance commands itself when you try to stop and keeps you working if any fail, the status is not `done`, or steps are unfinished. `not_done` or `blocked` with real `Open items` and a `Next command` is allowed to stop, so the user can resume, and so is `awaiting_approval` once `.orchestrate/plan.md` exists. After the gate verifies `done`, it does not re-run the commands until `plan.md` or `progress.md` changes, so update one of them whenever you start new work.
 <!-- orchestrate:end -->
