@@ -35,20 +35,25 @@ Don't want to install anything? Paste [PROMPT.md](PROMPT.md) into the chat inste
 
 ```mermaid
 flowchart LR
-    P["Plan<br/>(orchestrator, read-only)<br/>writes .orchestrate/plan.md"] --> E["Execute<br/>(executor)<br/>edit, build, test"]
-    E --> V["Verify<br/>run every acceptance command"]
-    V -- "all pass" --> D["Status: done<br/>reply shows the evidence"]
-    V -- "fails twice, surprise,<br/>open design question,<br/>or going in circles" --> P
+    R{"Route the message"} -- "question / review" --> A["Answer only"]
+    R -- "small, settled follow-up" --> Q["1-2 sentence plan"] --> E
+    R -- "new or unsettled work" --> P["Plan<br/>(orchestrator, read-only)<br/>writes .orchestrate/plan.md"]
+    P --> E["Execute<br/>(executor)<br/>edit, build, test"]
+    E --> V["Verify<br/>run every acceptance command,<br/>compare with expected output"]
     V -- "fails once" --> E
+    V -- "fails twice, Re-plan if trigger,<br/>surprise, new user message,<br/>milestone, or looks finished" --> RV["Review<br/>(orchestrator, read-only)"]
+    RV -- "remaining steps<br/>or corrected plan" --> E
+    RV -- "complete and verified" --> D["Status: done<br/>reply shows the evidence"]
     D --> G{"Stop hook re-runs<br/>the commands"}
     G -- "any fail" --> E
 ```
 
-1. **Plan.** The orchestrator explores the code without changing it and writes `.orchestrate/plan.md`: the steps, the exact **acceptance commands** (for example `npm test`, `cargo build`), and what should trigger a re-plan.
-2. **Execute.** The executor implements and tests, following the plan.
-3. **Verify.** The agent runs every acceptance command and shows the output.
-4. **Hand back.** If a check fails twice, something behaves differently than planned, a design question comes up, or the agent is repeating itself, control goes back to the planner to fix the plan.
-5. **Done means done.** `Status: done` in `.orchestrate/progress.md` only after every command passed. If the agent runs out of room, it writes `Status: not_done` with what's left and the exact next command, so you can pick up where it stopped.
+1. **Route.** A question or review gets an answer and nothing else. A small follow-up that's already settled (rerun a command, apply an agreed fix) gets a one- or two-sentence plan and goes straight to execution. New or unsettled work gets the full loop. The agent only stops to show you the plan if you asked to approve it first.
+2. **Plan.** The orchestrator explores the code without changing it and writes `.orchestrate/plan.md` for "a competent but less capable engineer who can't ask questions": the decisions already made, ordered steps with the exact files, symbols, and changes, pitfalls it noticed, **acceptance commands with the output they must show**, and a task-specific `Re-plan if:` list.
+3. **Execute.** The executor implements and tests, following the plan.
+4. **Verify.** The agent runs every acceptance command and checks the output against the plan.
+5. **Review.** Control goes back to the orchestrator when a check fails twice, a `Re-plan if:` condition comes true, something behaves differently than planned, a design question comes up, the agent repeats itself, you send a new message mid-task, a long run reaches a milestone, or the executor thinks it's finished. The orchestrator reviews and does not edit. It either hands back the remaining steps, corrects the plan and hands it back, or confirms the task is complete and verified.
+6. **Done means done.** `Status: done` in `.orchestrate/progress.md` only after every command passed. The final reply separates what was verified (commands and output) from what was inferred. If the agent runs out of room, it writes `Status: not_done` with what's left and the exact next command, so you can pick up where it stopped. `progress.md` can also hold a `Steps` checklist (`pending`, `in_progress`, `done`, `skipped`, `failed`).
 
 See [examples/plan.md](examples/plan.md) and [examples/progress.md](examples/progress.md).
 
@@ -57,14 +62,28 @@ See [examples/plan.md](examples/plan.md) and [examples/progress.md](examples/pro
 `scripts/orchestrate-stop-gate.sh` runs when the agent tries to stop. If there's no `.orchestrate/` folder, it does nothing. Otherwise it:
 
 - reads the commands under `Acceptance commands` in `.orchestrate/progress.md` (or `## Acceptance commands` in `plan.md`) and **runs them itself**, rather than trusting the agent's say-so
-- keeps the agent working if any command fails, or if the commands pass but `Status` isn't `done`
+- keeps the agent working if any command fails, if the commands pass but `Status` isn't `done`, or if `Status` is `done` while a `Steps` item is still `pending`, `in_progress`, or `failed`
 - rejects checks that can't fail, like `true`, `echo ok`, or `npm test || true`
-- lets the agent stop with `Status: not_done` or `blocked` if `Open items` and `Next command` are filled in, so a limit becomes a resume point instead of a fake finish
+- lets the agent stop with `Status: not_done` or `blocked` if `Open items` and `Next command` have real content (empty fields and placeholders like `<...>` or `none` don't count), so a limit becomes a resume point instead of a fake finish
 - gives each command 10 minutes (`ORCHESTRATE_CMD_TIMEOUT`, needs `timeout`, which macOS doesn't ship by default)
 - **won't loop forever:** after 8 blocks in a row for the same reason (`ORCHESTRATE_MAX_BLOCKS`), it lets the agent stop, sets `Status: blocked`, and writes a note with the last failure into `progress.md` for you to look at
 - skips re-running once it has verified a `done` state, until `plan.md` or `progress.md` changes
 
 It needs only `sh`, `awk`, and standard Unix tools. No Python. Set `ORCHESTRATE_GATE=off` to turn it off.
+
+## How this compares to Antigravity
+
+The workflow follows [Antigravity's Orchestrator mode](https://antigravity.google/docs/models/). Most of the details below came from a review of this repo by Antigravity's Orchestrator itself, describing its own harness. Treat them as its account, not official documentation. Where it said it was unsure, that's marked *inferred*.
+
+| | Antigravity Orchestrator | This pack |
+|---|---|---|
+| Models | The harness pairs two models automatically. You don't name them per prompt, and there's no third verifier model | You name the orchestrator and executor (and optionally a verifier) in the prompt, because Codex, Cursor, and Claude Code don't pair models on their own |
+| Turns | Each phase is a separate turn in the same conversation. Planning ends when the planner hands off with its plan; the executor sees the conversation plus the plan | One chat. The agent switches roles, or uses subagents if the tool has them |
+| Read-only planning | Enforced by the harness, which refuses edit tools in plan mode | An instruction only |
+| Where the plan lives | In harness state, passed along at hand-off | `.orchestrate/plan.md`, since Codex and Cursor have no plan mode |
+| Progress | A UI checklist (`pending` / `in_progress` / `done` / `skipped` / `failed`) and a status line | `.orchestrate/progress.md`, with an optional `Steps` checklist in the same states |
+| Back to the planner | On every user message, when the executor needs a decision, and on scheduled reviews. How often reviews fire is *inferred / unknown* | The same triggers written as rules, plus two failed checks and repetition. "About every 5 steps" for milestone reviews is this pack's guess |
+| Checking "done" | Plan review and prompt rules. Whether there's a mechanical stop check is *unknown* | Prompt rules plus the stop hook, which re-runs the acceptance commands itself |
 
 ## Setup by tool
 
@@ -109,7 +128,8 @@ Prefer to read before you run? Download `scripts/install.sh`, look it over, then
 
 - **Instructions aren't enforcement.** Without a stop hook, the agent can still ignore `AGENTS.md`. The hook is what actually checks.
 - **The hook is only as good as your acceptance commands.** If `npm test` doesn't cover the feature, a passing `npm test` proves nothing about it. Have the planner write a check that would fail if the task weren't done.
-- **No true two-model pairing.** Antigravity runs a planner model and an executor model together. Codex, Cursor, and Claude Code mostly run one model per chat. The agent is told to use subagents on the named models when the tool allows it, and to say so honestly when it can't, then run the same loop on one model.
+- **No true two-model pairing.** In Antigravity the harness pairs a planner model and an executor model and switches between them automatically. Codex, Cursor, and Claude Code mostly run one model per chat. The agent is told to use subagents on the named models when the tool allows it, and otherwise to say so and run the same loop on one model.
+- **Read-only planning is a request, not a rule.** Antigravity's harness refuses edits during planning. Here it's an instruction in `AGENTS.md`. The stop gate is the only part that's enforced mechanically.
 - **An agent can edit its own progress file.** It could, for example, swap in an easier check. The gate blocks checks that obviously can't fail, but you should still read the plan.
 - **Hooks run commands on your machine.** That's the point, but read `.orchestrate/progress.md` before trusting a hook in a repo you don't control.
 

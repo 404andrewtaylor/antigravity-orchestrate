@@ -159,7 +159,8 @@ extract_cmds() {
       if ($0 ~ /^(#+[ \t]+|- +)[Aa]cceptance/) { insec = 1; next }
       if (insec) {
         if (is_header($0)) { insec = 0; next }
-        if ($0 ~ /^- / && $0 !~ /^- +`/) { insec = 0; next }
+        # Any other unindented line (next field, "Re-plan if:", prose) ends it.
+        if ($0 ~ /^[^ \t]/ && $0 !~ /^[-*][ \t]+`/) { insec = 0; next }
         if (match($0, /^[ \t]*[-*][ \t]+`[^`]+`/)) {
           s = substr($0, RSTART, RLENGTH)
           sub(/^[ \t]*[-*][ \t]+`/, "", s)
@@ -182,17 +183,39 @@ is_trivial() {
 }
 
 field_has_value() {
-  # $1 = field name, e.g. "Next command". True if the line has text after the
-  # colon, or the next line is an indented non-empty item.
+  # $1 = field name, e.g. "Next command". True if the field has real text on
+  # the same line or in the indented lines under it. Placeholders such as
+  # "<...>", "none", "n/a", "tbd", "-", "..." do not count.
   awk -v f="$1" '
-    found == 1 { if ($0 ~ /^[ \t]+[^ \t]/ && $0 !~ /^[ \t]*-?[ \t]*$/) ok = 1; exit }
+    function real(v) {
+      sub(/^[ \t]*([-*][ \t]*)?/, "", v)
+      sub(/[ \t]+$/, "", v)
+      lv = tolower(v)
+      if (v == "" || v ~ /^<.*>$/ || v ~ /^`?<.*>`?$/) return 0
+      if (lv == "none" || lv == "n/a" || lv == "na" || lv == "tbd" || lv == "todo" || lv == "-" || lv == "..." || lv == "``") return 0
+      return 1
+    }
+    found == 1 {
+      if ($0 ~ /^[ \t]+[^ \t]/) { if (real($0)) { ok = 1; exit } ; next }
+      exit
+    }
     index($0, "- " f ":") == 1 {
-      rest = substr($0, length("- " f ":") + 1)
-      gsub(/[ \t]/, "", rest)
-      if (rest != "" && rest != "<>" ) { ok = 1; exit }
+      if (real(substr($0, length("- " f ":") + 1))) { ok = 1; exit }
       found = 1
     }
     END { exit ok ? 0 : 1 }' "$PROGRESS"
+}
+
+# Print checklist items under "- Steps:" that are not finished, e.g.
+#   - Steps:
+#     - [done] Add toJSON
+#     - [in_progress] Wire up --json   <- printed
+unfinished_steps() {
+  awk '
+    /^- Steps:/ { insec = 1; next }
+    insec && /^[^ \t]/ { insec = 0 }
+    insec && /^[ \t]+[-*][ \t]+\[(pending|in_progress|failed)\]/ { sub(/^[ \t]+/, ""); print }
+  ' "$PROGRESS" 2>/dev/null
 }
 
 SIG_EXTRA=""
@@ -240,6 +263,16 @@ if [ -n "$trivial" ]; then
   block trivial_commands "These acceptance commands cannot fail, so they prove nothing:
 $trivial
 Replace them with real checks that fail when the task is not done (tests, a build, a script that checks the output). Do not mask failures with '|| true'."
+fi
+
+if [ "$status" = "done" ]; then
+  steps_left=$(unfinished_steps)
+  if [ -n "$steps_left" ]; then
+    SIG_EXTRA=$steps_left
+    block steps_unfinished "Status is done, but the Steps checklist in $PROGRESS still has unfinished items:
+$steps_left
+Finish them, or mark them [skipped] with a reason if they are truly not needed, then verify again."
+  fi
 fi
 
 # Already verified this exact progress/plan as done? Do not rerun everything

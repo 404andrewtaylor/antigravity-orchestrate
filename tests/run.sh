@@ -73,6 +73,28 @@ check "gate: not_done with open items + next command -> allows" [ -z "$OUT" ]
 new_project; progress not_done 'test -f missing.txt' ''; gate
 check "gate: not_done with empty next command -> blocks" contains "$OUT" 'Next command'
 
+resume_file() { # resume_file OPEN_ITEMS_BLOCK NEXT_BLOCK
+  printf -- '- Status: not_done\n- Acceptance commands:\n  - `test -f missing.txt`\n- Open items:%b\n- Next command:%b\n' "$1" "$2" > "$P/.orchestrate/progress.md"
+}
+new_project; resume_file '' ' `make test`'; gate
+check "gate: not_done with empty Open items -> blocks" contains "$OUT" 'Open items'
+new_project; resume_file '\n  -' ' `make test`'; gate
+check "gate: not_done with a bare '-' under Open items -> blocks" contains "$OUT" '"decision":"block"'
+new_project; resume_file ' wire up the flag' ' <exact next command>'; gate
+check "gate: not_done with placeholder Next command -> blocks" contains "$OUT" 'Next command'
+new_project; resume_file ' none' ' `make test`'; gate
+check "gate: not_done with Open items 'none' -> blocks" contains "$OUT" '"decision":"block"'
+new_project; resume_file '\n  - finish the parser\n  - add tests' '\n  - `make test`'; gate
+check "gate: not_done with indented Open items + Next command -> allows" [ -z "$OUT" ]
+
+steps_file() { # steps_file STEP_LINES
+  printf -- '- Status: done\n- Acceptance commands:\n  - `test -d scripts`\n- Steps:\n%b- Open items:\n- Next command:\n' "$1" > "$P/.orchestrate/progress.md"
+}
+new_project; steps_file '  - [done] Add toJSON\n  - [in_progress] Wire up --json\n'; gate
+check "gate: done with an unfinished step -> blocks" contains "$OUT" 'Wire up --json'
+new_project; steps_file '  - [done] Add toJSON\n  - [skipped] Docs (not needed)\n'; gate
+check "gate: done with all steps done/skipped -> allows" [ -z "$OUT" ]
+
 new_project; progress done 'true'; gate
 check "gate: trivial 'true' -> blocks" contains "$OUT" 'cannot fail'
 
@@ -89,6 +111,9 @@ check "gate: backticks outside the section are ignored" contains "$OUT" 'No acce
 new_project; progress done ''
 printf '# Plan\n\n## Acceptance commands\n\n- `test -d scripts`\n\n## Re-plan if\n\n- `false`\n' > "$P/.orchestrate/plan.md"; gate
 check "gate: falls back to plan.md '## Acceptance commands'" [ -z "$OUT" ]
+new_project; progress done ''
+printf '# Plan\n\n## Acceptance commands\n\n- `test -d scripts` — expect: exit 0\n\nRe-plan if:\n- `false` starts returning 0\n' > "$P/.orchestrate/plan.md"; gate
+check "gate: plain 'Re-plan if:' line ends the acceptance section" [ -z "$OUT" ]
 
 new_project; progress done "sh -c 'echo run >> runs.txt'"; gate; gate
 runs=$(wc -l < "$P/runs.txt" | tr -d ' ')
@@ -175,6 +200,8 @@ OUT=$(cd "$T" && sh "$INSTALL" --update 2>&1)
 check "install: --update refreshes the stop gate" cmp -s "$PACK/scripts/orchestrate-stop-gate.sh" "$T/scripts/orchestrate-stop-gate.sh"
 check "install: --update refreshes the marked section" sh -c "! grep -q 'Orchestrate OLD' '$T/AGENTS.md'"
 check "install: --update keeps the user's part of AGENTS.md" grep -q '^Use tabs.' "$T/AGENTS.md"
+sed -n '/<!-- orchestrate:begin/,/<!-- orchestrate:end -->/p' "$T/AGENTS.md" > "$WORK/section.md"
+check "install: --update section matches the pack's AGENTS.md exactly" cmp -s "$PACK/AGENTS.md" "$WORK/section.md"
 check "install: --update leaves user's settings.json alone" grep -q 'permissions' "$T/.claude/settings.json"
 
 T="$WORK/proj3"; mkdir -p "$T"

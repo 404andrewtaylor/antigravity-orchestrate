@@ -6,14 +6,20 @@
 - Verifier:
 - Task: Add a `--json` flag to the `report` command that prints the report as JSON.
 - Acceptance commands:
-  - `npm test -- test/report.test.ts`
-  - `npm run build`
-  - `node dist/cli.js report --json fixtures/small.csv | node -e "JSON.parse(require('fs').readFileSync(0,'utf8'))"`
+  - `npm test -- test/report.test.ts` — expect: exit 0, 3 new toJSON tests pass
+  - `npm run build` — expect: exit 0
+  - `node dist/cli.js report --json fixtures/small.csv | node -e "const r=JSON.parse(require('fs').readFileSync(0,'utf8')); if (r.rows.length !== 2) process.exit(1)"` — expect: exit 0
+- Steps:
+  - [done] Add toJSON() in src/report/format.ts
+  - [done] Add --json option in src/cli/report.ts
+  - [in_progress] Add toJSON tests in test/report.test.ts
+  - [pending] Document --json in README.md
 - Last evidence:
   - command: `npm test -- test/report.test.ts`
   - exit code: 1
-  - output (tail): `Expected "2026-01-05T00:00:00.000Z", received {}` (Date fields serialize as objects)
+  - output (tail): `Expected "2026-01-05T00:00:00.000Z", received {}` (row.date was not mapped)
 - Open items:
-  - Serialize Date fields as ISO strings in `toJSON`.
-  - Run the build and the end-to-end command.
+  - Map each row.date with toISOString() in toJSON (step 1 missed rows).
+  - Finish the tests, then build and run the end-to-end command.
+  - Update README.md.
 - Next command: `npm test -- test/report.test.ts`

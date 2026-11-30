@@ -7,14 +7,14 @@ description: Use when the user types /orchestrate, or names an orchestrator (pla
 
 Follow the Orchestrate protocol in the project's `AGENTS.md`. If `AGENTS.md` is missing or has no Orchestrate section, follow this short version:
 
-1. Record the orchestrator, executor, and optional verifier **exactly as the user named them**. Do not substitute.
-2. If you cannot switch to the named model or start a subagent on it, say so once and continue on the current model. Never pretend another model ran.
-3. Planner (read-only) writes `.orchestrate/plan.md`: concrete steps, a `## Acceptance commands` list of exact commands as `` - `command` ``, and what triggers a re-plan. Commands must be able to fail (`true`, `echo`, `|| true` are not checks).
-4. Executor implements, preferably on the named executor model.
-5. Verify by running every acceptance command. Show the output.
-6. After two failed verifications, an unexpected interface, an unsettled design question, or a repeated edit/command/failure: hand back to the planner, fix the plan, continue. Do not quit.
-7. Keep `.orchestrate/progress.md` current (Status, models, task, Acceptance commands, Last evidence, Open items, Next command). `Status: done` only after every acceptance command ran and passed in this session.
-8. If about to hit a limit: set `Status: not_done`, fill in Open items and Next command, and say the task is **not done**.
+1. **Route first.** Question or review: just answer. Small, settled follow-up: 1–2 sentence plan with its check, then do it. New or unsettled work: full loop. Stop to show the plan only if the user asked to approve it first.
+2. Record the orchestrator, executor, and optional verifier **exactly as named**. If you cannot switch to a named model or start a subagent on it, say so once and continue. Never pretend another model ran.
+3. **Plan (strictly read-only; only write `.orchestrate/plan.md`).** Write it for a capable engineer who cannot ask questions: decisions made, ordered steps with exact files, symbols, and changes, pitfalls, `## Acceptance commands` as `` - `command` — expect: <output> ``, and a task-specific `Re-plan if:` list. Commands must be able to fail.
+4. **Execute** on the executor model. Follow the plan.
+5. **Verify.** Run every acceptance command and compare with `expect:`. Show the output.
+6. **Hand back** on: two failed checks, a `Re-plan if:` trigger, unexpected behavior, an unsettled design question, repetition, a new user message mid-task, a milestone on long runs, or completion. The planner **reviews, does not execute**, then (a) hands back remaining steps, (b) corrects the plan and hands back, or (c) confirms complete and verified and stops.
+7. Keep `.orchestrate/progress.md` current (Status, models, task, Acceptance commands, optional Steps checklist, Last evidence, Open items, Next command). `Status: done` only after every check passed and no step is pending, in progress, or failed.
+8. Final reply: separate **verified** (commands and output) from **inferred / not verified**. If about to hit a limit: `Status: not_done`, real Open items and Next command, and say the task is **not done**.
 
 Prompt shape:
 
