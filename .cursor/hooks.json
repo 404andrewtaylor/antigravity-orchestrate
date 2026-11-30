@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "stop": [
+      {
+        "command": "sh scripts/orchestrate-stop-gate.sh --format cursor",
+        "timeout": 1800,
+        "loop_limit": 10
+      }
+    ]
+  }
+}

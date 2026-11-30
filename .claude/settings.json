@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$CLAUDE_PROJECT_DIR/scripts/orchestrate-stop-gate.sh\" --format claude",
+            "timeout": 1800
+          }
+        ]
+      }
+    ]
+  }
+}

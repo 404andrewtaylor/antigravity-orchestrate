@@ -1,9 +1,16 @@
 {
+  "description": "orchestrate: run the acceptance commands before Codex is allowed to stop.",
   "hooks": {
     "Stop": [
       {
-        "command": "sh scripts/stop-gate.sh",
-        "description": "Block Codex from stopping until orchestrate acceptance evidence exists, or progress explicitly says not done with a next command."
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/orchestrate-stop-gate.sh\" --format codex",
+            "timeout": 1800,
+            "statusMessage": "orchestrate: checking acceptance commands"
+          }
+        ]
       }
     ]
   }

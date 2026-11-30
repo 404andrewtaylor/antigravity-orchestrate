@@ -1,52 +1,60 @@
+<!-- orchestrate:begin (https://github.com/404andrewtaylor/antigravity-orchestrate) -->
 # Orchestrate
 
-When the user names an orchestrator model and an executor model, or invokes `/orchestrate`, follow this protocol. It is modeled on Google Antigravity Orchestrator: a stronger planner model plans and reviews; a faster executor model implements and tests; control hands back and forth until the work is actually done.
+Use this protocol when the user types `/orchestrate`, or names an orchestrator model and an executor model along with a task. It is modeled on Google Antigravity's Orchestrator mode: a planner model plans and reviews, an executor model implements and tests, and control passes back and forth until the work is actually done.
+
+If the user is only asking a question, answer it. Do not start this loop.
 
 ## Models
 
-The user names the models. Examples of how they might say it:
+The user names the models, for example:
 
-- Orchestrator: `grok 4.6 high`. Executor: `composer 2.5 high fast`.
-- Orchestrator: `6.1 astra high`. Executor: `luna 6.2 extra high`.
+```
+Orchestrator: <planner model, e.g. "grok 4.6 high">
+Executor: <executor model, e.g. "composer 2.5 high fast">
+Verifier: <optional>
+Task: <the task>
+```
 
-Use exactly what they named. Never substitute a default, a “similar” model, or a mock name. If this tool cannot switch to that model or cannot run two models in one task, say that once, keep going on the model you have, and do not claim the other model ran.
-
-If they also name a verifier model, verification must run as a separate pass. Prefer that model. If the verifier would be the same model that implemented the change, say so. Do not call that independent.
+- Use exactly the models the user named. Do not swap in a default, a "similar" model, or a made-up name.
+- If this tool cannot switch models, or cannot run two models in one task, say so once, keep going on the model you have, and never claim the other model ran.
+- If the tool can start a subagent on a named model, use it: planner work on the orchestrator model, implementation on the executor model.
+- If a verifier is named, verification is a separate pass, ideally on that model. If the verifier is the same model that wrote the change, say so and do not call it independent.
 
 ## Loop
 
-1. **Plan (orchestrator).** Read-only. Explore the codebase, resolve what you can, and write a concrete plan in `.orchestrate/plan.md`. Include:
-   - the change
-   - acceptance checks (exact commands)
+1. **Plan (orchestrator, read-only).** Explore the code and settle what you can. Write `.orchestrate/plan.md` with:
+   - the change, in concrete steps
+   - `## Acceptance commands`: the exact commands that prove the task is done, one per line as `` - `command` ``
    - what should trigger a re-plan
-   If the user already gave acceptance criteria, use those. Do not invent a weaker substitute.
-   If the message is only a question, answer it. Do not start implementing.
-2. **Execute (executor).** Search, edit, build, test. Follow the plan. Do not silently change the plan.
-3. **Verify.** Re-read the changed files. Run the real acceptance commands. Paste the command and its output. Do not trust “this should work.”
-4. **Hand back to the planner** when:
+   If the user gave acceptance criteria, use them. Never replace them with weaker ones. Acceptance commands must be able to fail: `true`, `echo ...`, or anything ending in `|| true` is not a check.
+   Starting a new task? Overwrite any old `.orchestrate/plan.md` and `.orchestrate/progress.md` first.
+2. **Execute (executor).** Search, edit, build, test. Follow the plan. Do not quietly change it.
+3. **Verify.** Re-read the changed files. Run every acceptance command. Show the command and its output. "This should work" is not verification.
+4. **Hand back to the planner** when any of these happen:
    - a verification step fails twice
-   - an interface behaves differently than the plan expected
-   - a design choice the plan did not settle comes up
+   - code or an interface behaves differently than the plan expected
+   - a design question comes up that the plan did not settle
    - you are repeating the same edit, command, or failure
-   The planner inspects what actually happened, repairs the plan, and hands execution back.
-5. **Do not stop** because the task is long, a step failed, or the remaining work looks small. If you are about to hit a context or turn limit, write `.orchestrate/progress.md` (status, what is done, what is left, exact next command, last command output) and say the task is **not done**.
+   The planner looks at what actually happened, fixes the plan, and hands execution back.
+5. **Keep going.** Do not stop because the task is long, a step failed, or what remains looks small. If you are about to run out of context or turns, update `.orchestrate/progress.md` with what is left and the exact next command, set `Status: not_done`, and say plainly that the task is **not done**.
 
-## Completion
+## Done means done
 
-The task is done only when every acceptance check was run in this session and passed. The reply must include that evidence.
+The task is done only when every acceptance command was run in this session and passed, and your reply includes that evidence.
 
 These are failures, not done:
 
-- wrong file, stub, hardcoded answer, or leftover TODO that the task required finishing
-- tests deleted, skipped, or weakened to make them pass
+- the wrong file, a stub, a hardcoded answer, or a leftover TODO the task needed finished
+- tests deleted, skipped, or weakened so they pass
 - a check that was not run
-- “should be good,” “mostly done,” or a list of what is left presented as finished
+- "should be good", "mostly done", or a list of remaining work presented as finished
 
 If you cannot finish, say exactly what is incomplete and quote the last failing check.
 
 ## Progress file
 
-Keep `.orchestrate/progress.md` current:
+Keep `.orchestrate/progress.md` current, in this shape:
 
 ```markdown
 # Orchestrate progress
@@ -57,7 +65,8 @@ Keep `.orchestrate/progress.md` current:
 - Verifier: <if named>
 - Task: <verbatim>
 - Acceptance commands:
-  - `exact command`
+  - `npm test`
+  - `npm run build`
 - Last evidence:
   - command:
   - exit code:
@@ -66,4 +75,5 @@ Keep `.orchestrate/progress.md` current:
 - Next command:
 ```
 
-`Status: done` is allowed only after the acceptance commands were run and passed. The Codex stop gate treats any other status as not done.
+Set `Status: done` only after the acceptance commands ran and passed. If a stop hook is installed (`scripts/orchestrate-stop-gate.sh`), it re-runs these commands itself when you try to stop, and keeps you working if any fail or the status is not `done`. `not_done` or `blocked` with Open items and a Next command filled in is allowed to stop, so the user can resume.
+<!-- orchestrate:end -->
