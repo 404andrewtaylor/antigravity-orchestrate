@@ -8,6 +8,16 @@ This is instruction files plus an optional Codex stop gate. It is not a Python a
 
 This repository is the source. You can tell an agent to look at it and follow `AGENTS.md`. You do not have to copy the files first, but copying them into the repo you are working in is how Cursor and Codex will pick them up automatically.
 
+## Install into a repo (one line)
+
+From the root of the repo you want to work in:
+
+```
+d=$(mktemp -d) && gh repo clone 404andrewtaylor/antigravity-orchestrate "$d" -- -q && sh "$d/scripts/install.sh" && rm -rf "$d"
+```
+
+It copies `AGENTS.md`, the Cursor skill, the Codex hook, and `scripts/stop-gate.sh`, skips any file that already exists, and adds `.orchestrate/` to `.gitignore`. Then run `/hooks` in Codex CLI and trust the Stop hook.
+
 ## How to use
 
 Point the agent at this repo and say something like:
