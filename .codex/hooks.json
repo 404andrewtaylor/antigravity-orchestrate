@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "command": "sh scripts/stop-gate.sh",
+        "description": "Block Codex from stopping until orchestrate acceptance evidence exists, or progress explicitly says not done with a next command."
+      }
+    ]
+  }
+}
